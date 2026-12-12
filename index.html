@@ -1381,8 +1381,7 @@
             div.className = 'flex justify-end';
             div.innerHTML = `
                 <div class="bg-pastel-primary text-white px-3.5 py-2.5 rounded-2xl rounded-tr-none max-w-[80%] shadow-xs leading-relaxed">
-                    ${text}
-                </div>
+                    ${escapeHtml(text)}                </div>
             `;
             feed.appendChild(div);
             feed.scrollTop = feed.scrollHeight;
@@ -1453,7 +1452,86 @@
                 feed.scrollTop = feed.scrollHeight;
             }, 500);
         }
+        // -------------------- AI CHATBOT (Gemini qua Cloudflare Worker) --------------------
+        const WORKER_URL = "https://nhacuabong.nguyendanghongnhung2207.workers.dev";
+        const chatHistory = [];
+        let chatBusy = false;
 
+        function escapeHtml(s) {
+            return String(s).replace(/[&<>"']/g, c => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+            }[c]));
+        }
+
+        function formatBotText(t) {
+            return escapeHtml(t)
+                .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\n/g, '<br>');
+        }
+
+        function appendBotMessage(html) {
+            const feed = document.getElementById('chatMessages');
+            const div = document.createElement('div');
+            div.className = 'flex items-start gap-2.5';
+            div.innerHTML = `
+                <div class="w-7 h-7 rounded-full bg-pastel-lavender text-pastel-dark flex items-center justify-center text-xs shrink-0 mt-0.5">🐾</div>
+                <div class="bg-white p-3 rounded-2xl rounded-tl-none shadow-xs border border-pastel-lavender text-pastel-text leading-relaxed">
+                    ${html}
+                </div>
+            `;
+            feed.appendChild(div);
+            feed.scrollTop = feed.scrollHeight;
+        }
+
+        async function respondAsBot(userText) {
+            const feed = document.getElementById('chatMessages');
+
+            if (chatBusy) {
+                appendBotMessage('Sen đợi mình trả lời xong câu trước nha 💜');
+                return;
+            }
+            chatBusy = true;
+
+            const typingDiv = document.createElement('div');
+            typingDiv.className = 'flex items-start gap-2.5';
+            typingDiv.innerHTML = `
+                <div class="w-7 h-7 rounded-full bg-pastel-lavender text-pastel-dark flex items-center justify-center text-xs shrink-0">🐾</div>
+                <div class="bg-white px-3.5 py-2.5 rounded-2xl rounded-tl-none border border-pastel-lavender text-gray-400 text-xs italic">
+                    Trợ lý Bông đang gõ...
+                </div>
+            `;
+            feed.appendChild(typingDiv);
+            feed.scrollTop = feed.scrollHeight;
+
+            chatHistory.push({ role: 'user', text: userText });
+            try {
+                const ctrl = new AbortController();
+                const timer = setTimeout(() => ctrl.abort(), 20000);
+                const res = await fetch(WORKER_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ messages: chatHistory }),
+                    signal: ctrl.signal
+                });
+                clearTimeout(timer);
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                if (!data.reply) throw new Error('Empty reply');
+
+                chatHistory.push({ role: 'model', text: data.reply });
+                if (chatHistory.length > 20) chatHistory.splice(0, chatHistory.length - 20);
+
+                typingDiv.remove();
+                appendBotMessage(formatBotText(data.reply));
+            } catch (err) {
+                console.error('AI lỗi, dùng trả lời dự phòng:', err);
+                chatHistory.pop();          // bỏ tin vừa gửi để lịch sử không bị lệch
+                typingDiv.remove();
+                respondAsBotOffline(userText); // trả lời kiểu cũ theo từ khóa
+            } finally {
+                chatBusy = false;
+            }
+        }
         // -------------------- INITIALIZE ON LOAD --------------------
         window.onload = function () {
             renderProducts();
